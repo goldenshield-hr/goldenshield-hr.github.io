@@ -105,9 +105,10 @@ function wopts(){return db.workers.map(w=>`<option value="${w.id}">${esc(w.name)
 
 /* ---- today ---- */
 function vToday(){
+  if(imp)return vImp();
   const off=dow(day)==db.set.offDay;
   let h=`<div class="card"><div class="row"><button class="btn l" onclick="day=shift(day,1);render()">◀ التالي</button><div style="text-align:center;flex:2"><b>${AR[dow(day)]}</b><br>${day}</div><button class="btn l" onclick="day=shift(day,-1);render()">السابق ▶</button></div>
-  <input type="date" value="${day}" onchange="day=this.value||day;render()">${off?`<div class="warn">الجمعة إجازة أسبوعية مدفوعة — مفيش تسجيل حضور ومفيش خصم.</div><button class="btn l" onclick="showFri=!showFri;render()">${showFri?'إخفاء تسجيل الجمعة':'لو حد اشتغل يوم الجمعة، سجّله'}</button>`:''}</div>`+noWorkers();
+  <input type="date" value="${day}" onchange="day=this.value||day;render()">${off?`<div class="warn">الجمعة إجازة أسبوعية مدفوعة — مفيش تسجيل حضور ومفيش خصم.</div><button class="btn l" onclick="showFri=!showFri;render()">${showFri?'إخفاء تسجيل الجمعة':'لو حد اشتغل يوم الجمعة، سجّله'}</button>`:''}</div>`+(db.workers.length?`<div class="card noprint"><button class="btn l" onclick="openImp()">لصق سجل الحضور</button></div>`:'')+noWorkers();
   const dayRec=db.att[day]||{};
   if(off&&!showFri&&!Object.keys(dayRec).length)return h;
   for(const w of db.workers){
@@ -136,6 +137,72 @@ function mark(id,s){db.att[day]=db.att[day]||{};if(!s)delete db.att[day][id];els
 function fld(id,k,v){db.att[day][id][k]=v;save()}
 function fldT(id,k,v){db.att[day]=db.att[day]||{};db.att[day][id]=db.att[day][id]||{s:'p'};db.att[day][id][k]=v;save();render()}
 function nowT(id,k){const d=new Date();fldT(id,k,String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'))}
+
+/* ---- paste import ---- */
+let imp=null;
+const pad2=n=>String(n).padStart(2,'0');
+function parseLines(txt,mon){
+  const [Y,M]=mon.split('-').map(Number);const rows=[],bad=[];
+  txt.split(/\r?\n/).forEach(raw=>{
+    const line=raw.trim();if(!line)return;
+    const toks=line.split(/[\s,;\t]+/).filter(Boolean);
+    const dateTok=toks[0];if(!dateTok){bad.push(line);return}
+    const n=dateTok.split(/[\/\-.]/).filter(x=>x!=='');
+    let d=null;
+    if(n.length===3){
+      if(n[0].length===4){if(+n[0]===Y&&+n[1]===M)d=+n[2]}
+      else{if(+n[1]===M)d=+n[0];else if(+n[0]===M)d=+n[1]}
+    }else if(n.length===2){
+      if(+n[0]===M)d=+n[1];else if(+n[1]===M)d=+n[0];
+    }else if(n.length===1){d=+n[0]}
+    const rest=line.slice(line.indexOf(dateTok)+dateTok.length);
+    let ts=[...rest.matchAll(/(\d{1,2})[:.](\d{2})/g)].map(m=>({h:+m[1],mi:+m[2]}));
+    if(ts.length<2){
+      const dg=[...rest.matchAll(/\b(\d{3,4})\b/g)].map(m=>{const v=m[1].length===3?'0'+m[1]:m[1];return{h:+v.slice(0,2),mi:+v.slice(2)}});
+      if(dg.length>=2)ts=dg;
+    }
+    if(!d||d<1||d>31||ts.length<2||ts[0].h>23||ts[0].mi>59||ts[1].h>23||ts[1].mi>59){bad.push(line);return}
+    let inM=ts[0].h*60+ts[0].mi,outM=ts[1].h*60+ts[1].mi;
+    if(outM<=inM)outM+=12*60;
+    if(outM>24*60)outM-=12*60;
+    rows.push({date:mon+'-'+pad2(d),in:pad2(ts[0].h)+':'+pad2(ts[0].mi),out:pad2(Math.floor(outM/60))+':'+pad2(outM%60)});
+  });
+  rows.sort((a,b)=>a.date<b.date?-1:1);
+  const uniq=[];for(const r of rows){if(uniq.length&&uniq[uniq.length-1].date===r.date)uniq[uniq.length-1]=r;else uniq.push(r)}
+  return{rows:uniq,bad};
+}
+function openImp(){imp={text:'',wid:(db.workers[0]||{}).id,mon:day.slice(0,7),rows:null,bad:[]};render()}
+function vImp(){
+  if(!db.workers.length)return noWorkers();
+  const w=db.workers.find(x=>x.id==imp.wid)||db.workers[0];imp.wid=w.id;
+  const hr=(w.salary/db.set.monthDays)/stdH(w);
+  let h=`<div class="card"><h3>لصق سجل الحضور</h3>
+  <label>العامل</label><select onchange="imp.wid=this.value;imp.rows=null;render()">${db.workers.map(x=>`<option value="${x.id}"${x.id==w.id?' selected':''}>${esc(x.name)}</option>`).join('')}</select>
+  <label>الشهر</label><input type="month" value="${imp.mon}" onchange="imp.mon=this.value||imp.mon;imp.rows=null;render()">
+  <label>السطور</label><textarea id="impT" rows="9" placeholder="12/1 8:40 4:15">${esc(imp.text)}</textarea>
+  <div class="muted">كل سطر: التاريخ ثم الحضور ثم الانصراف. لو الوقت مكتوب 12 ساعة زي 4:15 بيتفهم مساءً لو جا بعد الحضور.</div>
+  <div class="row"><button class="btn" onclick="impParse()">معاينة</button><button class="btn l" onclick="imp=null;render()">رجوع</button></div></div>`;
+  if(imp.rows){
+    const r=imp.rows;let sh=0,ot=0;
+    h+=`<div class="card"><h3>هيتسجل ${r.length} يوم</h3><table><tr><th>التاريخ</th><th>حضور</th><th>انصراف</th><th>ساعات</th><th>نقص</th><th>إضافي</th></tr>`;
+    for(const x of r){
+      const t=dayCalc(w,{in:x.in,out:x.out});sh+=t.short;ot+=t.ot;
+      h+=`<tr><td>${x.date.slice(5)} ${AR[dow(x.date)]}</td><td>${x.in}</td><td>${x.out}</td><td>${t.worked!=null?dur(t.worked):'-'}</td><td class="neg">${t.short?dur(t.short):'-'}</td><td class="pos">${t.ot?dur(t.ot):'-'}</td></tr>`;
+    }
+    h+=`</table><div class="muted">المجموع: نقص ${dur(sh)} (<span class="neg">−${f(sh/60*hr)} ج</span>) · إضافي ${dur(ot)} (<span class="pos">+${f(ot/60*hr*(+db.set.ot||2))} ج</span>) · الصافي ${f(ot/60*hr*(+db.set.ot||2)-sh/60*hr)} ج</div>
+    <div class="row"><button class="btn g" onclick="impSave()">حفظ ${r.length} يوم</button></div>
+    <div class="muted">هيكتب أوقات الحضور والانصراف على الأيام دي بس. المرتب والإعدادات والعمال زي ما هم.</div></div>`;
+  }
+  if(imp.bad.length)h+=`<div class="card"><b class="neg">سطور مش مفهومة (${imp.bad.length})</b><div class="muted">${imp.bad.map(esc).join(' · ')}</div></div>`;
+  return h;
+}
+function impParse(){const ta=document.getElementById('impT');if(ta)imp.text=ta.value;const res=parseLines(imp.text,imp.mon);imp.rows=res.rows;imp.bad=res.bad;render()}
+function impSave(){
+  const w=db.workers.find(x=>x.id==imp.wid);if(!w||!imp.rows||!imp.rows.length)return;
+  const n=imp.rows.length,first=imp.rows[0].date;
+  for(const r of imp.rows){db.att[r.date]=db.att[r.date]||{};const p=db.att[r.date][w.id]||{};db.att[r.date][w.id]={...p,s:'p',in:r.in,out:r.out}}
+  save();imp=null;day=first;render();alert('تم تسجيل '+n+' يوم');
+}
 
 /* ---- workers ---- */
 function vWorkers(){
