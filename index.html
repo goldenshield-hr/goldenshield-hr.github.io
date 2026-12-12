@@ -31,82 +31,7 @@ table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:7px 4px;b
 <script>
 const KEY='gsc_hr_v1';
 const $=s=>document.querySelector(s);
-let db=JSON.parse(localStorage.getItem(KEY)||'null')||{workers:[],att:{},adv:[],adj:[],set:{ot:2,offMult:2,monthDays:30,offDay:5,hours:9,start:'09:00'}};
-let tab='today',day=iso(new Date()),month=iso(new Date()).slice(0,7),sel=null,edit=null;
-const save=()=>localStorage.setItem(KEY,JSON.stringify(db));
-/* v2 migration: official start time + overtime at double (Alaa's rule) */
-if(!db.set)db.set={};
-if(!db.set.start)db.set.start='09:00';
-if(db.set.ot==null)db.set.ot=2;
-if(Math.abs(+db.set.ot-1.35)<1e-9)db.set.ot=2;
-save();
-function iso(d){const z=d.getTimezoneOffset();return new Date(d-z*60000).toISOString().slice(0,10)}
-const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,5);
-const f=n=>(Math.round(n*100)/100).toLocaleString('en-US',{maximumFractionDigits:2});
-const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const AR=['الأحد','الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'];
-const MN=['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
-const LT={annual:'سنوية',casual:'عارضة',sick:'مرضي',unpaid:'بدون مرتب'};
-const dow=d=>new Date(d+'T12:00:00').getDay();
-const wname=id=>(db.workers.find(w=>w.id==id)||{name:'(محذوف)'}).name;
-const mins=t=>{if(!t)return null;const p=String(t).split(':');const h=+p[0],m=+(p[1]||0);return isNaN(h)?null:h*60+(m||0)};
-const dur=m=>{m=Math.round(m);const h=Math.floor(m/60),mm=m%60;if(!h)return mm+' د';return mm?h+' س '+mm+' د':h+' س'};
-const tm=m=>String(Math.floor(m/60)%24).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
-const stdH=w=>+w.hours||+db.set.hours||9;
-/* derived from check-in / check-out when both exist, else legacy manual numbers */
-function dayCalc(w,r){
-  const S=db.set,std=stdH(w),t1=mins(r.in),t2=mins(r.out),st=mins(S.start||'09:00');
-  const hr=(w.salary/S.monthDays)/std;
-  let worked=null,late=0,ot=0;
-  if(t1!=null&&t2!=null){worked=t2-t1;if(worked<0)worked+=1440}
-  if(t1!=null)late=Math.max(0,t1-st);
-  if(worked!=null)ot=Math.max(0,worked-std*60);
-  else if(t1==null&&t2==null){late=+r.late||0;ot=(+r.ot||0)*60}
-  return{worked,late,ot,hr,std,startM:st==null?540:st,latePay:late/60*hr,otPay:ot/60*hr*(+S.ot||2)};
-}
-function daysIn(m){const[y,mm]=m.split('-').map(Number);return new Date(y,mm,0).getDate()}
-function shift(d,n){const x=new Date(d+'T12:00:00');x.setDate(x.getDate()+n);return iso(x)}
-function shiftM(m,n){const[y,mm]=m.split('-').map(Number);const x=new Date(y,mm-1+n,1);return iso(x).slice(0,7)}
-function mlabel(m){const[y,mm]=m.split('-').map(Number);return MN[mm-1]+' '+y}
-
-function calc(w,m){
-  const S=db.set,daily=w.salary/S.monthDays,hr=daily/(w.hours||S.hours);
-  let absent=0,unpaid=0,lateMin=0,otMin=0,offWork=0,present=0,leave=0,unmarked=0;
-  const n=daysIn(m),today=iso(new Date());
-  for(let i=1;i<=n;i++){const d=m+'-'+String(i).padStart(2,'0');const r=(db.att[d]||{})[w.id];const off=dow(d)==S.offDay;
-<html lang="ar" dir="rtl"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#12385c"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png"><title>شؤون العمال - جولدن شيلد كيم</title>
-<style>
-*{box-sizing:border-box}body{margin:0;font-family:Tahoma,Arial,sans-serif;background:#f3f5f8;color:#1b2a3a;padding-bottom:70px}
-header{background:#12385c;color:#fff;padding:12px 14px;font-weight:bold;font-size:18px}
-main{padding:12px;max-width:760px;margin:auto}
-.card{background:#fff;border-radius:12px;padding:12px;margin-bottom:12px;box-shadow:0 1px 3px #0002}
-h3{margin:0 0 10px;font-size:16px}
-nav{position:fixed;bottom:0;left:0;right:0;background:#fff;display:flex;border-top:1px solid #ccd;z-index:5}
-nav button{flex:1;border:0;background:none;padding:10px 2px;font-size:12px;color:#557}
-nav button.on{color:#12385c;font-weight:bold;border-top:3px solid #12385c}
-input,select,textarea{font:inherit;padding:9px;border:1px solid #bcc6d2;border-radius:8px;width:100%;margin:3px 0}
-label{font-size:13px;color:#456;display:block;margin-top:6px}
-.btn{background:#12385c;color:#fff;border:0;border-radius:8px;padding:10px 14px;font:inherit;cursor:pointer}
-.btn.g{background:#2a8a4a}.btn.r{background:#b33}.btn.l{background:#e4e9f0;color:#123}
-.row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.row>*{flex:1}
-.st{display:flex;gap:5px;margin:6px 0}.st button{flex:1;padding:11px 2px;border:2px solid #ccd;background:#fff;border-radius:8px;font:inherit;font-size:14px}
-.st .on.p{background:#2a8a4a;color:#fff;border-color:#2a8a4a}.st .on.a{background:#c0392b;color:#fff;border-color:#c0392b}
-.st .on.v{background:#2b6cb0;color:#fff;border-color:#2b6cb0}.st .on.o{background:#888;color:#fff;border-color:#888}
-table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:7px 4px;border-bottom:1px solid #e3e7ee;text-align:right}
-.tot td{font-weight:bold;border-top:2px solid #12385c}.net{font-size:22px;color:#2a8a4a;font-weight:bold}
-.muted{color:#789;font-size:12px}.neg{color:#b33}.warn{background:#fff6dd;border-radius:8px;padding:8px;font-size:13px;margin:6px 0}
-.lnk{color:#12385c;text-decoration:underline;cursor:pointer}.pos{color:#2a8a4a}.ct td{padding:6px 4px}
-@media print{header,nav,.noprint{display:none}body{background:#fff}.card{box-shadow:none}}
-</style></head><body>
-<header>شؤون العمال · جولدن شيلد كيم</header>
-<main id="app"></main>
-<nav id="nav"></nav>
-<script>
-const KEY='gsc_hr_v1';
-const $=s=>document.querySelector(s);
-let db=JSON.parse(localStorage.getItem(KEY)||'null')||{workers:[],att:{},adv:[],adj:[],set:{ot:2,offMult:2,monthDays:30,offDay:5,hours:9,start:'09:00'}};
+let db=JSON.parse(localStorage.getItem(KEY)||'null')||{workers:[],att:{},adv:[],adj:[],set:{ot:2,offMult:2,monthDays:26,offDay:5,hours:9,start:'09:00'}};
 let tab='today',day=iso(new Date()),month=iso(new Date()).slice(0,7),sel=null,edit=null,showFri=false;
 const save=()=>localStorage.setItem(KEY,JSON.stringify(db));
 /* v2 migration: official start time + overtime at double (Alaa's rule) */
@@ -114,6 +39,7 @@ if(!db.set)db.set={};
 if(!db.set.start)db.set.start='09:00';
 if(db.set.ot==null)db.set.ot=2;
 if(Math.abs(+db.set.ot-1.35)<1e-9)db.set.ot=2;
+if(!db.set.monthDays||db.set.monthDays==30)db.set.monthDays=26; /* Alaa: المرتب ÷ 26 يوم عمل ÷ 9 */
 save();
 function iso(d){const z=d.getTimezoneOffset();return new Date(d-z*60000).toISOString().slice(0,10)}
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,5);
@@ -193,7 +119,8 @@ function vToday(){
     if(r.s=='p'){const t=dayCalc(w,r),S=db.set,endM=t.startM+t.std*60,net=t.otPay-t.latePay;
       h+=`<div class="row"><div><label>حضور <span class="lnk" onclick="nowT('${w.id}','in')">الآن</span></label><input type="time" value="${r.in||''}" onchange="fldT('${w.id}','in',this.value)"></div>
       <div><label>انصراف <span class="lnk" onclick="nowT('${w.id}','out')">الآن</span></label><input type="time" value="${r.out||''}" onchange="fldT('${w.id}','out',this.value)"></div></div>
-      <div class="muted">الدوام الرسمي ${tm(t.startM)} – ${tm(endM)} · ${t.std} ساعات · أجر الساعة ${f(t.hr)} ج · أجر اليوم ${f(t.hr*t.std)} ج</div>
+      <div class="muted">الدوام الرسمي ${tm(t.startM)} – ${tm(endM)} · ${t.std} ساعات</div>
+      <div class="muted">سعر الساعة <b>${f(t.hr)} ج</b> = ${f(w.salary)} ÷ ${S.monthDays} ÷ ${t.std} · أجر اليوم ${f(t.hr*t.std)} ج</div>
       <table class="ct">
       <tr><td>ساعات العمل</td><td>${t.worked!=null?'<b>'+dur(t.worked)+'</b>':(r.in?'<span class="muted">مستني الانصراف</span>':'—')}</td></tr>
       <tr><td>التأخير</td><td>${t.late?dur(t.late)+' <span class="neg">خصم '+f(t.latePay)+' ج</span>':'لا يوجد'}</td></tr>
@@ -232,7 +159,7 @@ function vWorkers(){
   <label>أجر العمل في يوم الإجازة (× اليوم)</label><input type="number" step="0.5" value="${db.set.offMult}" onchange="db.set.offMult=+this.value;save()">
   <label>أساس حساب اليومية (عدد أيام الشهر)</label>
   <div class="row"><button class="btn ${db.set.monthDays==30?'':'l'}" onclick="db.set.monthDays=30;save();render()">30 يوم</button><button class="btn ${db.set.monthDays==26?'':'l'}" onclick="db.set.monthDays=26;save();render()">26 يوم عمل</button><input type="number" value="${db.set.monthDays}" onchange="db.set.monthDays=+this.value||30;save();render()"></div>
-  <div class="muted">سعر الساعة = المرتب ÷ ${db.set.monthDays} ÷ ${db.set.hours} ساعات. الافتراضي 30 يوم؛ اختار 26 لو عايز تحسب على أيام العمل الفعلية.</div>
+  <div class="muted">سعر الساعة = المرتب ÷ عدد أيام العمل ÷ ساعات اليوم. الافتراضي 26 يوم عمل لأن الجمعة إجازة مدفوعة (6,500 ÷ 26 ÷ 9 = 27.78 ج).</div>
   <div class="muted">الإجازة الأسبوعية: الجمعة (مدفوعة داخل المرتب الشهري).</div></div>
   <div class="card"><h3>نسخة احتياطية</h3><div class="muted">البيانات محفوظة على الجهاز ده فقط. خد نسخة بشكل دوري.</div><br>
   <div class="row"><button class="btn" onclick="backup()">تنزيل نسخة</button><button class="btn l" onclick="$('#imp').click()">استرجاع نسخة</button></div>
