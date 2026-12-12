@@ -31,12 +31,11 @@ table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:7px 4px;b
 <script>
 const KEY='gsc_hr_v1';
 const $=s=>document.querySelector(s);
-let db=JSON.parse(localStorage.getItem(KEY)||'null')||{workers:[],att:{},adv:[],adj:[],set:{ot:2,offMult:2,monthDays:26,offDay:5,hours:9,start:'09:00'}};
+let db=JSON.parse(localStorage.getItem(KEY)||'null')||{workers:[],att:{},adv:[],adj:[],set:{ot:2,offMult:2,monthDays:26,offDay:5,hours:9}};
 let tab='today',day=iso(new Date()),month=iso(new Date()).slice(0,7),sel=null,edit=null,showFri=false;
 const save=()=>localStorage.setItem(KEY,JSON.stringify(db));
 /* v2 migration: official start time + overtime at double (Alaa's rule) */
 if(!db.set)db.set={};
-if(!db.set.start)db.set.start='09:00';
 if(db.set.ot==null)db.set.ot=2;
 if(Math.abs(+db.set.ot-1.35)<1e-9)db.set.ot=2;
 if(!db.set.monthDays||db.set.monthDays==30)db.set.monthDays=26; /* Alaa: المرتب ÷ 26 يوم عمل ÷ 9 */
@@ -56,14 +55,13 @@ const tm=m=>String(Math.floor(m/60)%24).padStart(2,'0')+':'+String(m%60).padStar
 const stdH=w=>+w.hours||+db.set.hours||9;
 /* derived from check-in / check-out when both exist, else legacy manual numbers */
 function dayCalc(w,r){
-  const S=db.set,std=stdH(w),t1=mins(r.in),t2=mins(r.out),st=mins(S.start||'09:00');
+  const S=db.set,std=stdH(w),t1=mins(r.in),t2=mins(r.out);
   const hr=(w.salary/S.monthDays)/std;
-  let worked=null,late=0,ot=0;
+  let worked=null,short=0,ot=0;
   if(t1!=null&&t2!=null){worked=t2-t1;if(worked<0)worked+=1440}
-  if(t1!=null)late=Math.max(0,t1-st);
-  if(worked!=null)ot=Math.max(0,worked-std*60);
-  else if(t1==null&&t2==null){late=+r.late||0;ot=(+r.ot||0)*60}
-  return{worked,late,ot,hr,std,startM:st==null?540:st,latePay:late/60*hr,otPay:ot/60*hr*(+S.ot||2)};
+  if(worked!=null){const d=worked-std*60;if(d<0)short=-d;else ot=d}
+  else if(t1==null&&t2==null){short=+r.late||0;ot=(+r.ot||0)*60}
+  return{worked,short,ot,hr,std,shortPay:short/60*hr,otPay:ot/60*hr*(+S.ot||2)};
 }
 function daysIn(m){const[y,mm]=m.split('-').map(Number);return new Date(y,mm,0).getDate()}
 function shift(d,n){const x=new Date(d+'T12:00:00');x.setDate(x.getDate()+n);return iso(x)}
@@ -72,22 +70,22 @@ function mlabel(m){const[y,mm]=m.split('-').map(Number);return MN[mm-1]+' '+y}
 
 function calc(w,m){
   const S=db.set,daily=w.salary/S.monthDays,hr=daily/(w.hours||S.hours);
-  let absent=0,unpaid=0,lateMin=0,otMin=0,offWork=0,present=0,leave=0,unmarked=0;
+  let absent=0,unpaid=0,shortMin=0,otMin=0,offWork=0,present=0,leave=0,unmarked=0;
   const n=daysIn(m),today=iso(new Date());
   for(let i=1;i<=n;i++){const d=m+'-'+String(i).padStart(2,'0');const r=(db.att[d]||{})[w.id];const off=dow(d)==S.offDay;
     if(w.start&&d<w.start)continue;
     if(!r){if(!off&&d<=today)unmarked++;continue}
     if(r.s=='a')absent++;
     else if(r.s=='v'){if(r.lt=='unpaid')unpaid++;else leave++}
-    else if(r.s=='p'){present++;if(off)offWork++;const t=dayCalc(w,r);lateMin+=t.late;otMin+=t.ot}
+    else if(r.s=='p'){present++;if(off)offWork++;const t=dayCalc(w,r);shortMin+=t.short;otMin+=t.ot}
   }
-  const absD=(absent+unpaid)*daily,lateD=lateMin/60*hr,otH=otMin/60,otP=otH*hr*(+S.ot||2),offP=offWork*daily*S.offMult;
+  const absD=(absent+unpaid)*daily,shortD=shortMin/60*hr,otH=otMin/60,otP=otH*hr*(+S.ot||2),offP=offWork*daily*S.offMult;
   const bon=db.adj.filter(a=>a.wid==w.id&&a.month==m&&a.type=='bon').reduce((s,a)=>s+a.amt,0);
   const ded=db.adj.filter(a=>a.wid==w.id&&a.month==m&&a.type=='ded').reduce((s,a)=>s+a.amt,0);
   const advs=db.adv.filter(a=>a.wid==w.id).map(a=>({a,inst:instFor(a,m)})).filter(x=>x.inst>0);
   const advT=advs.reduce((s,x)=>s+x.inst,0);
-  const net=w.salary-absD-lateD+otP+offP+bon-ded-advT;
-  return{daily,hr,absent,unpaid,lateMin,otH,offWork,present,leave,unmarked,absD,lateD,otP,offP,bon,ded,advT,net};
+  const net=w.salary-absD-shortD+otP+offP+bon-ded-advT;
+  return{daily,hr,absent,unpaid,shortMin,otH,offWork,present,leave,unmarked,absD,shortD,otP,offP,bon,ded,advT,net};
 }
 function instFor(a,m){const k=(y=>y)(0);const[ys,ms]=a.start.split('-').map(Number),[y,mm]=m.split('-').map(Number);const i=(y-ys)*12+(mm-ms);if(i<0||i>=a.n)return 0;
   const base=Math.floor(a.amt/a.n*100)/100;return i==a.n-1?Math.round((a.amt-base*(a.n-1))*100)/100:base}
@@ -116,14 +114,13 @@ function vToday(){
     const b=(s,l,c)=>`<button class="${c} ${r.s==s?'on':''}" onclick="mark('${w.id}','${s}')">${l}</button>`;
     h+=`<div class="card"><b>${esc(w.name)}</b> <span class="muted">${esc(w.job||'')}</span>
     <div class="st">${b('p',off?'اشتغل':'حاضر','p')}${b('a','غايب','a')}${b('v','إجازة','v')}${r.s?`<button class="o" onclick="mark('${w.id}','')">مسح</button>`:''}</div>`;
-    if(r.s=='p'){const t=dayCalc(w,r),S=db.set,endM=t.startM+t.std*60,net=t.otPay-t.latePay;
+    if(r.s=='p'){const t=dayCalc(w,r),S=db.set,net=t.otPay-t.shortPay;
       h+=`<div class="row"><div><label>حضور <span class="lnk" onclick="nowT('${w.id}','in')">الآن</span></label><input type="time" value="${r.in||''}" onchange="fldT('${w.id}','in',this.value)"></div>
       <div><label>انصراف <span class="lnk" onclick="nowT('${w.id}','out')">الآن</span></label><input type="time" value="${r.out||''}" onchange="fldT('${w.id}','out',this.value)"></div></div>
-      <div class="muted">الدوام الرسمي ${tm(t.startM)} – ${tm(endM)} · ${t.std} ساعات</div>
       <div class="muted">سعر الساعة <b>${f(t.hr)} ج</b> = ${f(w.salary)} ÷ ${S.monthDays} ÷ ${t.std} · أجر اليوم ${f(t.hr*t.std)} ج</div>
       <table class="ct">
       <tr><td>ساعات العمل</td><td>${t.worked!=null?'<b>'+dur(t.worked)+'</b>':(r.in?'<span class="muted">مستني الانصراف</span>':'—')}</td></tr>
-      <tr><td>التأخير</td><td>${t.late?dur(t.late)+' <span class="neg">خصم '+f(t.latePay)+' ج</span>':'لا يوجد'}</td></tr>
+      <tr><td>نقص عن ${t.std} ساعات</td><td>${t.short?dur(t.short)+' <span class="neg">خصم '+f(t.shortPay)+' ج</span>':'لا يوجد'}</td></tr>
       <tr><td>الإضافي ×${f(+S.ot||2)}</td><td>${t.ot?dur(t.ot)+' <span class="pos">+'+f(t.otPay)+' ج</span>':'لا يوجد'}</td></tr>
       <tr class="tot"><td>الأثر على المرتب</td><td class="${net>=0?'pos':'neg'}">${net>=0?'+':'-'} ${f(Math.abs(net))} ج</td></tr>
       </table>`}
@@ -154,7 +151,6 @@ function vWorkers(){
     <tr><td>أجر الساعة (${f(w.salary)} ÷ ${db.set.monthDays} ÷ ${w.hours})</td><td>${f(c.hr)} ج</td></tr></table><br>
     <div class="row"><button class="btn l" onclick="edit='${w.id}';render()">تعديل</button><button class="btn r" onclick="delW('${w.id}')">حذف</button></div></div>`}
   h+=`<div class="card"><h3>الإعدادات العامة</h3>
-  <label>بداية الدوام الرسمي</label><input type="time" value="${db.set.start||'09:00'}" onchange="db.set.start=this.value||'09:00';save();render()">
   <label>مضاعف الساعة الإضافية (2 = كل ساعة إضافي بحساب ساعتين)</label><input type="number" step="0.05" value="${db.set.ot}" onchange="db.set.ot=+this.value;save();render()">
   <label>أجر العمل في يوم الإجازة (× اليوم)</label><input type="number" step="0.5" value="${db.set.offMult}" onchange="db.set.offMult=+this.value;save()">
   <label>أساس حساب اليومية (عدد أيام الشهر)</label>
@@ -218,7 +214,7 @@ function vPay(){
     h+=`<div class="card"><h3>قسيمة مرتب · ${esc(w.name)}</h3><div class="muted">${mlabel(month)} · ${esc(w.job||'')}</div>
     ${c.unmarked?`<div class="warn">فيه ${c.unmarked} يوم عمل لسه ما اتسجلش حضوره. اليوم غير المسجل بيتحسب حاضر.</div>`:''}
     <table><tr><td>المرتب الأساسي</td><td>${f(w.salary)}</td></tr>
-    ${row(`غياب (${c.absent+c.unpaid} يوم)`,c.absD,1)}${row(`تأخير (${f(c.lateMin)} دقيقة)`,c.lateD,1)}
+    ${row(`غياب (${c.absent+c.unpaid} يوم)`,c.absD,1)}${row(`ساعات ناقصة (${f(c.shortMin)} دقيقة)`,c.shortD,1)}
     ${row(`إضافي (${f(c.otH)} ساعة × ${f(+db.set.ot||2)})`,c.otP)}${row(`عمل في الإجازة (${c.offWork} يوم)`,c.offP)}${row('حوافز',c.bon)}
     ${row('خصومات وجزاءات',c.ded,1)}${row('أقساط سلف',c.advT,1)}
     <tr class="tot"><td>صافي المرتب</td><td class="net">${f(c.net)} ج</td></tr></table>
